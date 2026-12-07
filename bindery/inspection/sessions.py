@@ -1,0 +1,41 @@
+from bindery.inspection.eligibility import configured_first_position
+from bindery.inspection.store import InspectionStore, RoundRecord
+from bindery.proofs.editions import ProofEditions
+
+
+class EditionMismatch(ValueError):
+    pass
+
+
+class UnresolvedInspection(ValueError):
+    pass
+
+
+def open_round(store: InspectionStore, editions: ProofEditions, sample_id: int,
+               edition_id: int) -> RoundRecord:
+    with store.transaction():
+        editions.registry.get(sample_id)
+        edition = editions.get(edition_id)
+        if edition.sample_id != sample_id:
+            raise EditionMismatch('该校样不属于请求的样帖')
+        active = store.find_active(sample_id)
+        if active is not None:
+            return active
+        previous = store.find_for_edition(sample_id, edition_id)
+        if previous is not None:
+            return previous
+        position = configured_first_position(edition)
+        reason = '预置首窗缺少判读依据' if position is None else None
+        return store.create_round(sample_id, edition_id, position, reason)
+
+
+def get_round(store: InspectionStore, round_id: int) -> RoundRecord:
+    with store.transaction(write=False):
+        return store.get_round(round_id)
+
+
+def get_completed_round(store: InspectionStore, round_id: int) -> RoundRecord:
+    record = get_round(store, round_id)
+    if record.state != 'decided' or record.direction is None or not record.observations:
+        raise UnresolvedInspection('验样尚未定向，不能领取装订验样单')
+    return record

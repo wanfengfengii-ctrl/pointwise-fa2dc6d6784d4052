@@ -1,0 +1,36 @@
+{
+  "key": "ordinary-folio",
+  "sheet": {
+    "imprint": "溪桥小册试印", "batch": "早班-01", "name": "普通夹持样帖",
+    "width": 80, "height": 60,
+    "folds": [{"axis": "x", "at": 40}, {"axis": "y", "at": 30}]
+  },
+  "proof": {
+    "marks": [
+      [66, 10, "back", 0], [14, 10, "front", 0],
+      [15, 10, "front", 0], [15, 10, "back", 7],
+      [64, 10, "front", 0], [64, 10, "back", 0],
+      [14, 50, "back", 4], [66, 50, "front", 4],
+      [17, 10, "front", null]
+    ],
+    "positions": [
+      {"name": "W", "kind": "window", "view": "closed_top", "point": [14, 10]},
+      {"name": "L", "kind": "side", "view": "open_fixed", "point": [15, 10]},
+      {"name": "R", "kind": "side", "view": "open_flap", "point": [16, 10]},
+      {"name": "U", "kind": "side", "view": "open_fixed", "point": [17, 10]}
+    ],
+    "first": "W", "side": "L",
+    "conditions": [
+      {"id": "N1", "direction": "北", "steps": [{"axis": "x", "at": 40, "move": "high", "stack": "over"}]},
+      {"id": "N2", "direction": "南", "steps": [{"axis": "x", "at": 40, "move": "high", "stack": "under"}]},
+      {"id": "N3", "direction": "北", "steps": [
+        {"axis": "x", "at": 40, "move": "high", "stack": "over"},
+        {"axis": "y", "at": 30, "move": "high", "stack": "over"}
+      ]},
+      {"id": "N4", "direction": "北", "steps": [
+        {"axis": "x", "at": 40, "move": "high", "stack": "under"},
+        {"axis": "y", "at": 30, "move": "high", "stack": "over"}
+      ]}
+    ]
+  }
+}

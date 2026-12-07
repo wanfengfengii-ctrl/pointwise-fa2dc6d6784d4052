@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "kind": "web",
+  "setup": [],
+  "start": ["sh", "-c", "test \"$1\" = 127.0.0.1 && exec python3 -B -m bindery.workbench.http --db workbench.sqlite3 --port \"$2\"", "bindery", "${POINTWISE_HOST}", "${POINTWISE_PORT}"],
+  "readiness_path": "/",
+  "verify": ["sh", "-c", "python3 -B check_project.py && python3 -B check_clamp_fixture.py"],
+  "demo": ["python3", "-B", "-m", "unittest", "tests.test_day.DayTests.test_shift"]
+}
