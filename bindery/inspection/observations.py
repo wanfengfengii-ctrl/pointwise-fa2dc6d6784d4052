@@ -21,6 +21,10 @@ def accept_observation(store: InspectionStore, editions: ProofEditions, round_id
         action = record.current_action
         if action is None or action.id != action_id:
             return ObservationResult('stale', record)
+        if record.kind == 'clamp' and action.step == 2:
+            # 夹台轮的开侧只能由夹台固定原采样后经送交采纳，手填一律 409，
+            # 且不添加任何正式实见。
+            return ObservationResult('clamp_side', record)
         if type(code) is not int:
             return ObservationResult('invalid', record)
         edition = editions.get(record.edition_id)

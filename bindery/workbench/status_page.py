@@ -55,6 +55,13 @@ def render_slip_page(snapshot: SlipSnapshot, *, claimed: bool = False) -> str:
     lines = ''.join(f'<li>第 {o.sequence} 步 · {html_text(o.position)} = {o.code} '
                     f'<a href="/observations/{o.observation_id}">实见 {o.observation_id}</a></li>'
                     for o in snapshot.observations)
+    clamp_block = ''
+    if snapshot.capture_number is not None:
+        clamp_block = f'''
+<dt>夹台原采样</dt><dd id="clamp-capture">原采样号 {snapshot.capture_number}</dd>
+<dt>实用板</dt><dd id="clamp-board">{html_text(snapshot.used_board)}</dd>
+<dt>采用通道</dt><dd id="clamp-channel">{html_text(snapshot.adopted_channel)}</dd>
+<dt>台架原始读数</dt><dd id="clamp-raw">脉冲 {snapshot.capture_pulse} · 原始 A={snapshot.raw_a} · B={snapshot.raw_b}</dd>'''
     heading = '已领取装订验样单' if claimed else '装订验样单'
     body = f'''
 <p>单号 <a id="slip-link" href="/slips/{snapshot.number}">{snapshot.number}</a></p>
@@ -63,6 +70,6 @@ def render_slip_page(snapshot: SlipSnapshot, *, claimed: bool = False) -> str:
 <dt>印样</dt><dd>{html_text(snapshot.imprint)}</dd>
 <dt>批次</dt><dd>{html_text(snapshot.batch)}</dd>
 <dt>固定校样</dt><dd><a href="/proofs/{snapshot.edition_id}">{snapshot.edition_id}</a></dd>
-<dt>验样轮</dt><dd><a href="/rounds/{snapshot.round_id}">{snapshot.round_id}</a></dd></dl>
+<dt>验样轮</dt><dd><a href="/rounds/{snapshot.round_id}">{snapshot.round_id}</a></dd>{clamp_block}</dl>
 <h2>正式实见</h2><ol>{lines}</ol>'''
     return page(heading, body)

@@ -18,6 +18,18 @@ python3 -B -m unittest discover -s tests -t .
 python3 -B -m unittest tests.test_day.DayTests.test_shift
 ```
 
+夹台开侧的完整双机验收（按 CLAMP.md 原命令分别拉起验样台与夹台、
+沿实际页面办理并重启两台，检查夹台送交到正式领单）可运行：
+
+```sh
+python3 -B check_clamp_fixture.py
+python3 -B check_clamp_flow.py
+python3 -B -m unittest tests.test_clamp
+```
+
+运行清单的 `verify` 依次执行 `check_project.py`、`check_clamp_fixture.py`
+与 `check_clamp_flow.py`；`demo` 为夹台南向样帖的页面办理演示。
+
 ## 输入与校样
 
 `data/ordinary.json` 中 `sheet` 可贴入登记框，`proof` 可贴入发版框。登记返回正整数样帖号并保留印样号、样帖名与批次。`width`、`height` 和 `folds[].at` 使用整数毫米。坐标从展开纸张正面左上角起算，轴 `x` 的折线为竖线，轴 `y` 的折线为横线。各轴的折位必须严格位于纸幅内部。

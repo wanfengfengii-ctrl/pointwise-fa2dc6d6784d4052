@@ -6,7 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from bindery.inspection.sessions import EditionMismatch
+from bindery.inspection.clamp_adoption import AdoptionError, adopt_capture, round_json
+from bindery.inspection.sessions import ClampProofUnsupported, EditionMismatch
 from bindery.sheets.importing import register
 from bindery.sheets.samples import ensure_demo_sample
 from bindery.slips.issuing import UnresolvedInspection
@@ -67,17 +68,69 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             if self.command == 'GET' and url.path == '/workbench.css':
                 self._send(200, CSS_PATH.read_bytes(), 'text/css; charset=utf-8')
                 return
+            if url.path.startswith('/api/clamp/'):
+                self._dispatch_clamp_api(url)
+                return
             with closing(connect(self.server.db_path)) as connection:
                 status, body = route(pages.Desk(connection), url)
         except RequestError as error:
             status, body = error.status, self._error('请求有误', error)
-        except (EditionMismatch, UnresolvedInspection) as error:
+        except (EditionMismatch, UnresolvedInspection, ClampProofUnsupported) as error:
             status, body = 409, self._error('当前无法办理', error)
         except KeyError as error:
             status, body = 404, self._error('未找到', error.args[0])
         except ValueError as error:
             status, body = 400, self._error('输入有误', error)
         self._send(status, body.encode('utf-8'), 'text/html; charset=utf-8')
+
+    def _send_json(self, status: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self._send(status, body, 'application/json; charset=utf-8')
+
+    def _read_json_body(self) -> dict:
+        lengths = self.headers.get_all('Content-Length') or []
+        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal():
+            raise RequestError(400, 'JSON 请求长度无效')
+        size = int(lengths[0])
+        if len(lengths[0]) > 10 or size > MAX_FORM_BYTES:
+            raise RequestError(413, '请求内容过长')
+        data = self.rfile.read(size)
+        if len(data) != size:
+            raise RequestError(400, 'JSON 请求内容不完整')
+        try:
+            payload = json.loads(data.decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise RequestError(400, '送交内容须为 JSON') from error
+        if not isinstance(payload, dict):
+            raise RequestError(400, '送交内容须为 JSON 对象')
+        return payload
+
+    def _dispatch_clamp_api(self, url):
+        path = url.path
+        try:
+            with closing(connect(self.server.db_path)) as connection:
+                desk = pages.Desk(connection)
+                parts = path.split('/')
+                if self.command == 'GET' and len(parts) == 5 \
+                        and parts[1] == 'api' and parts[2] == 'clamp' and parts[3] == 'rounds':
+                    round_id = positive_id(parts[4])
+                    self._send_json(200, round_json(desk.inspections, round_id))
+                    return
+                if self.command == 'POST' and path == '/api/clamp/adopt':
+                    payload = self._read_json_body()
+                    result = adopt_capture(desk.inspections, desk.editions,
+                                           desk.clamp_links, payload)
+                    self._send_json(200, result)
+                    return
+                raise RequestError(404, '没有这个夹台接口')
+        except RequestError as error:
+            self._send_json(error.status, {'error': str(error)})
+        except AdoptionError as error:
+            self._send_json(error.status, {'error': str(error)})
+        except KeyError as error:
+            self._send_json(404, {'error': error.args[0]})
+        except ValueError as error:
+            self._send_json(400, {'error': str(error)})
 
     @staticmethod
     def _error(title: str, message: object) -> str:
@@ -129,7 +182,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def _post(self, desk: pages.Desk, url) -> tuple[int, str]:
         path = url.path
-        if path not in ('/register', '/publish', '/open', '/report', '/issue'):
+        if path not in ('/register', '/publish', '/open', '/report', '/issue', '/clamp/open'):
             raise RequestError(404, '没有这个表单入口')
         fields = self._form()
         if path == '/report':
@@ -143,7 +196,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         if path == '/publish':
             configuration = json.loads(field_value(fields, 'proof'))
             return 201, pages.proof_page(desk.editions.publish(sample_id, configuration))
-        return 200, pages.open(desk, sample_id, positive_id(field_value(fields, 'edition')))
+        edition_id = positive_id(field_value(fields, 'edition'))
+        if path == '/clamp/open':
+            return 200, pages.open_clamp(desk, sample_id, edition_id)
+        return 200, pages.open(desk, sample_id, edition_id)
 
 
 def main(argv: list[str] | None = None):

@@ -36,4 +36,4 @@ python3 -B -m bindery.clampbench --db clamp.sqlite3 --rig rig.sqlite3 --port 876
 
 用普通样例开夹台轮，填首窗 0，得到预置 L。试件填 L=7、R=0，在 P-B 实取可见 A=0、B=7。夹台固定原采样后，先换成 P-A，再重开两台并送交原采样。装订单应为南向，列正式 L=7、原采样号、P-B 和通道 B。在另一轮于开采和实取之间请求换板，按页面显示的实装板核对原始 A/B，正式 L 仍是 7。普通样例首窗 0 后另用普通轮报 L=0，可领北向单。
 
-`.pointwise-runtime.json` 的 `start` 启动验样网页，`readiness_path` 指向可打开的本机页面。保留可运行的 `verify` 与 `demo`。新增功能的验收入口须检查夹台送交到正式领单的实际行为，演示须能沿实际页面办理。原有 `check_project.py` 和 `check_clamp_fixture.py` 分别可重跑正常业务及台架检查。
+`.pointwise-runtime.json` 的 `start` 启动验样网页，`readiness_path` 指向可打开的本机页面。保留可运行的 `verify` 与 `demo`。新增功能的验收入口 `check_clamp_flow.py` 用上述原命令在临时目录分别启动两台、沿实际页面走完开夹台轮、首窗、双路采样、固定、换板、两台重开、送交与领单，并另验一轮在途换板；它已并入运行清单 `verify`（在 `check_project.py` 与 `check_clamp_fixture.py` 之后），`demo` 指向 `tests.test_clamp.ClampPageDemo.test_clamp_south_demo`。原有 `check_project.py` 和 `check_clamp_fixture.py` 分别可重跑正常业务及台架检查；`tests/test_clamp.py` 覆盖 409/422、一次实采、同号复领与三态页面。

@@ -5,12 +5,14 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from bindery.clamp.pages import capture_page, clamp_home_page
+from bindery.clamp.service import ClampWorkflow
+from bindery.clamp.store import ClampStore
+from bindery.clamp.upstream import InspectionClient
+from bindery.clamp.wiring import BOARDS
 from bindery.workbench.http import CSS_PATH, RequestError, WorkbenchHandler, connect
-from bindery.workbench.report_form import field_value
+from bindery.workbench.report_form import field_value, positive_id
 from bindery.workbench.status_page import html_text, notice, page
-
-
-BOARDS = ('P-A', 'P-B')
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,8 @@ class Rig:
 
 def bench_page(rig, message=None):
     return page('夹台试件台架', notice(message) + f'''
-<p>当前实装板 <strong>{html_text(rig.current_board())}</strong></p>
+<p><a href="/">返回夹台操作台</a></p>
+<p>当前实装板 <strong id="bench-board">{html_text(rig.current_board())}</strong></p>
 <form id="pulse" method="post" action="/bench/pulse">
 <label for="left">试件 L</label><input id="left" name="left" required>
 <label for="right">试件 R</label><input id="right" name="right" required>
@@ -136,8 +139,13 @@ class ClampHandler(WorkbenchHandler):
             if self.command == 'GET' and url.path == '/workbench.css':
                 self._send(200, CSS_PATH.read_bytes(), 'text/css; charset=utf-8')
                 return
-            with closing(connect(self.server.rig_path)) as connection:
-                status, body = self.route(Rig(connection), url.path)
+            with closing(connect(self.server.db_path)) as biz_connection, \
+                    closing(connect(self.server.rig_path)) as rig_connection:
+                store = ClampStore(biz_connection)
+                rig = Rig(rig_connection)
+                workflow = ClampWorkflow(store, rig,
+                                         InspectionClient(self.server.inspection_url))
+                status, body = self.route(store, rig, workflow, url)
         except RequestError as error:
             status, body = error.status, self._error('请求有误', error)
         except (ValueError, KeyError) as error:
@@ -145,13 +153,62 @@ class ClampHandler(WorkbenchHandler):
             body = self._error('夹台请求有误', error)
         self._send(status, body.encode('utf-8'), 'text/html; charset=utf-8')
 
-    def route(self, rig, path):
-        if self.command == 'GET' and path in ('/', '/bench'):
+    def route(self, store: ClampStore, rig: Rig, workflow: ClampWorkflow, url) -> tuple[int, str]:
+        path = url.path
+        if self.command == 'GET' and path in ('/', '/clamp'):
+            return 200, clamp_home_page(store, rig)
+        if self.command == 'GET' and path == '/bench':
             return 200, bench_page(rig)
         if self.command == 'POST' and path == '/bench/pulse':
             fields = self._form()
             pulse = rig.emit(int(field_value(fields, 'left')), int(field_value(fields, 'right')))
             return 200, bench_page(rig, f'已实取，台架脉冲 {pulse}')
+
+        parts = path.split('/')
+        if self.command == 'GET' and len(parts) == 4 and parts[1] == 'clamp' and parts[2] == 'captures':
+            capture_id = positive_id(parts[3])
+            cap = store.get_capture(capture_id)
+            return 200, capture_page(store, rig, self.server.inspection_url, cap)
+
+        if self.command != 'POST':
+            raise RequestError(404, '没有这个夹台入口')
+        fields = self._form()
+
+        if path == '/clamp/start':
+            round_id = positive_id(field_value(fields, 'round'))
+            action_id = positive_id(field_value(fields, 'action'))
+            capture_id = positive_id(field_value(fields, 'capture'))
+            cap = workflow.start(round_id, action_id, capture_id)
+            return 200, capture_page(store, rig, self.server.inspection_url, cap,
+                                     '已按核发动作开始双路采样；请在试件台架触发实取。')
+
+        if path == '/clamp/mount':
+            board = field_value(fields, 'board')
+            raw_capture = fields.get('capture', [''])[0]
+            capture_id = positive_id(raw_capture) if raw_capture.strip() else None
+            event = workflow.mount(board, capture_id)
+            if capture_id is not None:
+                cap = store.get_capture(capture_id)
+                return 200, capture_page(
+                    store, rig, self.server.inspection_url, cap,
+                    f'换板请求已办理：台架实装 {event.board}（事件 {event.id}）。')
+            return 200, clamp_home_page(store, rig, f'换板请求已办理：台架实装 {event.board}。')
+
+        if path == '/clamp/read':
+            capture_id = positive_id(field_value(fields, 'capture'))
+            cap = workflow.read(capture_id)
+            return 200, capture_page(
+                store, rig, self.server.inspection_url, cap,
+                f'原采样 {cap.id} 已取回并固定：实用板 {cap.used_board}，'
+                f'通道 {cap.channel}，{cap.position}={cap.adopted_code}。')
+
+        if path == '/clamp/send':
+            round_id = positive_id(field_value(fields, 'round'))
+            action_id = positive_id(field_value(fields, 'action'))
+            capture_id = positive_id(field_value(fields, 'capture'))
+            status, cap, message = workflow.send(round_id, action_id, capture_id)
+            return status, capture_page(store, rig, self.server.inspection_url, cap, message)
+
         raise RequestError(404, '没有这个夹台入口')
 
 
@@ -164,6 +221,8 @@ class ClampServer(ThreadingHTTPServer):
         self.inspection_url = inspection_url
         with closing(connect(rig_path)) as connection:
             Rig(connection).initialize()
+        with closing(connect(db_path)) as connection:
+            ClampStore(connection).initialize()
         super().__init__(address, ClampHandler)
 
 

@@ -1,11 +1,13 @@
+from bindery.inspection.clamp_adoption import ClampLinkStore
 from bindery.inspection.observations import accept_observation, get_observation
-from bindery.inspection.sessions import get_round, open_round
+from bindery.inspection.sessions import get_round, open_clamp_round, open_round
 from bindery.inspection.store import InspectionStore, RoundRecord
 from bindery.proofs.editions import ProofEdition, ProofEditions
 from bindery.sheets.registry import SampleRecord, SampleRegistry
 from bindery.slips.history import SlipHistory
 from bindery.slips.issuing import issue
 from bindery.slips.lookup import lookup
+from bindery.workbench.clamp_view import render_clamp_round_page
 from bindery.workbench.report_form import ReportFormError, parse_report_form
 from bindery.workbench.status_page import html_text, page, render_inspection_status, render_slip_page
 from bindery.workbench.turn_page import render_turn_page
@@ -13,26 +15,40 @@ from bindery.workbench.turn_page import render_turn_page
 
 class Desk:
     def __init__(self, connection):
+        self.connection = connection
         self.registry = SampleRegistry(connection)
         self.editions = ProofEditions(self.registry)
         self.inspections = InspectionStore(connection)
         self.history = SlipHistory(connection)
+        self.clamp_links = ClampLinkStore(connection)
 
     def initialize(self):
         self.registry.initialize()
         self.editions.initialize()
         self.inspections.initialize()
         self.history.initialize()
+        self.clamp_links.initialize()
 
     def present(self, record: RoundRecord, message: str | None = None) -> str:
+        sample = self.registry.get(record.sample_id)
+        if record.kind == 'clamp':
+            # 首窗照常用看窗表单手填；开侧动作及之后由夹台送交面板办理。
+            if record.state == 'window' and record.current_action is not None \
+                    and record.current_action.step == 1:
+                return render_turn_page(record, sample, message)
+            return render_clamp_round_page(self.connection, record, message)
         if record.current_action is None:
             return render_inspection_status(record, message)
-        sample = self.registry.get(record.sample_id)
         return render_turn_page(record, sample, message)
 
 
 def open(desk: Desk, sample_id: int, edition_id: int) -> str:
     return desk.present(open_round(desk.inspections, desk.editions, sample_id, edition_id))
+
+
+def open_clamp(desk: Desk, sample_id: int, edition_id: int) -> str:
+    record = open_clamp_round(desk.inspections, desk.editions, sample_id, edition_id)
+    return desk.present(record)
 
 
 def report(desk: Desk, fields: dict[str, list[str]]) -> tuple[int, str]:
@@ -47,6 +63,9 @@ def report(desk: Desk, fields: dict[str, list[str]]) -> tuple[int, str]:
                                 form.action_id, form.code)
     if result.status == 'stale':
         return 409, render_inspection_status(result.round, '这张操作页已失效')
+    if result.status == 'clamp_side':
+        return 409, desk.present(
+            result.round, '夹台轮的开侧不能手填：须由夹台按核发动作实采、固定原采样后送交')
     if result.status == 'invalid':
         return 422, desk.present(result.round, '该报码与当前观察位的相容校样不符')
     observation = result.observation
@@ -90,6 +109,15 @@ def _open_form(sample: int | str = '', edition: int | str = '') -> str:
 <button>打开验样</button></form>'''
 
 
+def _clamp_open_form(sample: int | str = '', edition: int | str = '') -> str:
+    return f'''
+<form id="clamp-open" method="post" action="/clamp/open">
+<label for="clamp-open-sample">样帖号</label><input id="clamp-open-sample" name="sample" value="{sample}" required>
+<label for="clamp-open-edition">校样号（预置侧须为 L 或 R）</label>
+<input id="clamp-open-edition" name="edition" value="{edition}" required>
+<button>开夹台轮</button></form>'''
+
+
 def proof_page(edition: ProofEdition) -> str:
     headings = ''.join(f'<th scope="col">{html_text(p.name)}</th>' for p in edition.positions)
     rows = []
@@ -106,20 +134,27 @@ def proof_page(edition: ProofEdition) -> str:
 <p>预置首窗 {html_text(edition.first)} · 预置侧 {html_text(edition.side)}</p>
 <div class="table"><table><thead><tr><th scope="col">情形</th><th scope="col">方向</th>{headings}
 </tr></thead><tbody>{''.join(rows)}</tbody></table></div>
-{_open_form(edition.sample_id, edition.id)}'''
+{_open_form(edition.sample_id, edition.id)}
+<h2>夹台轮</h2>{_clamp_open_form(edition.sample_id, edition.id)}'''
     return page('固定校样', body)
 
 
 def demo_page(sample: SampleRecord, edition: ProofEdition) -> str:
     return page('普通样例', f'<p>{html_text(sample.name)} · 批次 {html_text(sample.batch)}</p>'
                             f'<p><a href="/proofs/{edition.id}">核对样例校样</a></p>'
-                            + _open_form(sample.id, edition.id))
+                            + _open_form(sample.id, edition.id)
+                            + f'<h2>夹台开轮（预置侧 {html_text(edition.side)}）</h2>'
+                            + _clamp_open_form(sample.id, edition.id))
 
 
 def home_page() -> str:
     return page('办理台', f'''
 <p><a href="/demo">打开普通样例</a></p>
-<section><h2>夹持验样</h2>{_open_form()}</section>
+<section><h2>普通验样轮</h2>{_open_form()}</section>
+<section><h2>夹台验样轮</h2>
+<p>用原样帖与固定校样开夹台轮；校样预置侧须为 L 或 R。首窗仍在验样页手填，
+开侧由夹台双路采样并送交原采样。夹台页面在本机 8766 端口。</p>
+{_clamp_open_form()}</section>
 <section><h2>装订交班</h2>
 <form id="lookup" method="get" action="/lookup">
 <label for="number">装订验样单号</label><input id="number" name="number" required>

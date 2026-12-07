@@ -34,6 +34,7 @@ class RoundRecord:
     reason: str | None
     current_action: IssuedAction | None
     observations: tuple[AcceptedObservation, ...]
+    kind: str = 'ordinary'
 
 
 class InspectionStore:
@@ -49,6 +50,7 @@ class InspectionStore:
                 state TEXT NOT NULL CHECK (state IN ('window', 'side', 'decided', 'replace')),
                 direction TEXT,
                 reason TEXT,
+                kind TEXT NOT NULL DEFAULT 'ordinary' CHECK (kind IN ('ordinary', 'clamp')),
                 UNIQUE (sample_id, edition_id),
                 CHECK ((state = 'decided') = (direction IS NOT NULL)),
                 CHECK ((state = 'replace') = (reason IS NOT NULL))
@@ -68,6 +70,10 @@ class InspectionStore:
                 code TEXT NOT NULL
             );
         ''')
+        columns = {row[1] for row in self.connection.execute('PRAGMA table_info(inspection_rounds)')}
+        if 'kind' not in columns:
+            self.connection.execute(
+                "ALTER TABLE inspection_rounds ADD COLUMN kind TEXT NOT NULL DEFAULT 'ordinary'")
 
     @contextmanager
     def transaction(self, *, write: bool = True):
@@ -80,12 +86,12 @@ class InspectionStore:
             raise
 
     def create_round(self, sample_id: int, edition_id: int, position: str | None,
-                     reason: str | None) -> RoundRecord:
+                     reason: str | None, *, kind: str = 'ordinary') -> RoundRecord:
         state = 'window' if position is not None else 'replace'
         cursor = self.connection.execute('''
-            INSERT INTO inspection_rounds (sample_id, edition_id, state, reason)
-            VALUES (?, ?, ?, ?)
-        ''', (sample_id, edition_id, state, reason))
+            INSERT INTO inspection_rounds (sample_id, edition_id, state, reason, kind)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (sample_id, edition_id, state, reason, kind))
         round_id = cursor.lastrowid
         if position is not None:
             self._issue_action(round_id, 1, position)
@@ -111,7 +117,7 @@ class InspectionStore:
     def get_round(self, round_id: int) -> RoundRecord:
         row = self.connection.execute('''
             SELECT r.id, r.sample_id, r.edition_id, r.state, r.direction, r.reason,
-                   a.id, a.step, a.position
+                   a.id, a.step, a.position, r.kind
             FROM inspection_rounds r LEFT JOIN issued_actions a
                 ON a.round_id = r.id AND a.step = CASE r.state WHEN 'window' THEN 1 WHEN 'side' THEN 2 END
             WHERE r.id = ?
@@ -125,7 +131,7 @@ class InspectionStore:
             WHERE a.round_id = ? ORDER BY a.step
         ''', (round_id,))
         observations = tuple(self._observation(record) for record in records)
-        return RoundRecord(*row[:6], action, observations)
+        return RoundRecord(*row[:6], action, observations, row[9])
 
     def save_round(self, round_id: int, state: str, *, direction: str | None = None,
                    reason: str | None = None, position: str | None = None) -> RoundRecord:
